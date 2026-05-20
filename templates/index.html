@@ -1,0 +1,1870 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>溫度監控系統</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    @keyframes blink {
+      50% {
+        opacity: 0;
+      }
+    }
+
+    .t-blink {
+      animation: blink 1s step-start infinite;
+    }
+
+    :root {
+      --bg-0: #f0f4f8;
+      --bg-1: #ffffff;
+      --border: #dde6ef;
+      --text-1: #1a2a3a;
+      --text-2: #6a8aaa;
+      --text-3: #b0c4d8;
+      --accent: #1a5fa8;
+      --alarm: #c0392b;
+      --ok: #1a7a4a;
+    }
+
+    body {
+      background: transparent;
+      font-family: Arial, sans-serif;
+    }
+
+    .dash {
+      background: var(--bg-0);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 560px;
+      border: 1px solid var(--border);
+    }
+
+    .topbar {
+      background: var(--accent);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .logo-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo-img {
+      height: 42px;
+      width: auto;
+      display: block;
+      background: white;
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+
+    .co-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      letter-spacing: 1px;
+    }
+
+    .co-sub {
+      font-size: 10px;
+      color: #9ec8f0;
+      letter-spacing: 1px;
+      margin-top: 2px;
+    }
+
+    .sys-label {
+      text-align: center;
+    }
+
+    .sys-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+      letter-spacing: 3px;
+    }
+
+    .sys-sub {
+      font-size: 10px;
+      color: #9ec8f0;
+      letter-spacing: 1px;
+      margin-top: 2px;
+    }
+
+    .clock-box {
+      text-align: right;
+    }
+
+    .clock {
+      font-size: 20px;
+      font-weight: 700;
+      color: #fff;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dateline {
+      font-size: 10px;
+      color: #9ec8f0;
+      margin-top: 2px;
+    }
+
+    .statusbar {
+      background: var(--bg-1);
+      border-bottom: 1px solid var(--border);
+      padding: 5px 16px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-shrink: 0;
+    }
+
+    .si {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+    }
+
+    .sdot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .slabel {
+      color: var(--text-2);
+    }
+
+    .sval {
+      color: var(--text-1);
+      font-weight: 700;
+    }
+
+    .d-ok {
+      background: var(--ok);
+    }
+
+    .d-alarm {
+      background: var(--alarm);
+    }
+
+    .d-off {
+      background: var(--text-3);
+    }
+
+    .sep {
+      color: var(--border);
+    }
+
+    .online-group {
+      margin-left: auto;
+      display: flex;
+      gap: 15px;
+    }
+
+    .online {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10px;
+      color: var(--ok);
+    }
+
+    .pdot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok);
+      animation: pls 2s infinite;
+    }
+
+    @keyframes pls {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: .3;
+      }
+    }
+
+    .body {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      width: 126px;
+      background: var(--accent);
+      display: flex;
+      flex-direction: column;
+      padding: 10px 8px;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .menu-btn {
+      background: #ffffff22;
+      border: 1px solid #ffffff33;
+      border-radius: 5px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 9px 6px;
+      text-align: center;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: background .15s;
+    }
+
+    .menu-btn:hover {
+      background: #ffffff33;
+    }
+
+    .menu-btn.active {
+      background: #ffffff44;
+      border-color: #ffffff66;
+    }
+
+    .sidebar-bottom {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sidebar-logo-box {
+      padding: 4px 2px;
+      text-align: center;
+    }
+
+    .sidebar-logo-box img {
+      max-width: 110px;
+      max-height: 52px;
+      object-fit: contain;
+      border-radius: 8px;
+    }
+
+    .sidebar-logo-fallback {
+      font-size: 10px;
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .sidebar-line-box {
+      border-top: 1px solid #ffffff33;
+      padding: 8px 4px 4px;
+      text-align: center;
+    }
+
+    .sidebar-line-box .line-label {
+      font-size: 10px;
+      color: #fff;
+      letter-spacing: 1px;
+      font-weight: 700;
+    }
+
+    .sidebar-line-box .line-id {
+      font-size: 13px;
+      color: #9ec8f0;
+      font-weight: 700;
+      margin-top: 3px;
+    }
+
+    .main {
+      flex: 1;
+      padding: 12px 12px 10px;
+      background: var(--bg-0);
+      overflow-y: auto;
+    }
+
+    .zone {
+      margin-bottom: 12px;
+    }
+
+    .zone-hdr {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .zbar {
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .ztitle {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: var(--accent);
+    }
+
+    .zline {
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .zcount {
+      font-size: 10px;
+      color: var(--text-3);
+    }
+
+    .sgrid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+
+    .sc {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      position: relative;
+      box-shadow: 0 1px 3px #00000010;
+    }
+
+    .sc.alarm {
+      border-color: var(--alarm);
+      background: #fff8f8;
+    }
+
+    .sc.offline {
+      border-color: var(--text-3);
+      background: #f7f7f7;
+      opacity: .6;
+    }
+
+    .rname {
+      font-size: 11px;
+      color: var(--text-2);
+      font-weight: 700;
+      letter-spacing: .5px;
+      margin-bottom: 10px;
+    }
+
+    .card-mid {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .tv {
+      font-size: 28px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
+    .tu {
+      font-size: 13px;
+      font-weight: 400;
+      margin-left: 2px;
+    }
+
+    .t-ok {
+      color: var(--text-1);
+    }
+
+    .t-alarm {
+      color: var(--alarm);
+    }
+
+    .t-delay {
+      color: #e67e22;
+    }
+
+    .t-off {
+      color: var(--text-3);
+    }
+
+    .slt {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .lt-ok {
+      background: var(--ok);
+    }
+
+    .lt-alarm {
+      background: var(--alarm);
+    }
+
+    .lt-delay {
+      background: #e67e22;
+    }
+
+    .lt-off {
+      background: var(--text-3);
+    }
+
+    .cid {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      font-size: 8px;
+      color: var(--text-3);
+    }
+
+    #page-chart {
+      display: none;
+      width: 100%;
+    }
+
+    .chart-toolbar {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tb-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .tb-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-2);
+      letter-spacing: 1px;
+      white-space: nowrap;
+    }
+
+    .range-btns {
+      display: flex;
+      gap: 4px;
+    }
+
+    .rbtn {
+      padding: 5px 14px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-2);
+      cursor: pointer;
+      transition: all .15s;
+    }
+
+    .rbtn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .rbtn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .ch-filters {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+    }
+
+    .ch-cb-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      cursor: pointer;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      user-select: none;
+      transition: all .15s;
+      white-space: nowrap;
+    }
+
+    .ch-cb-label:hover {
+      border-color: var(--accent);
+      background: #f0f6ff;
+    }
+
+    .ch-cb-label.checked {
+      border-color: var(--accent);
+      background: #eef4ff;
+    }
+
+    .ch-cb-label input {
+      cursor: pointer;
+      margin: 0;
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      accent-color: var(--accent);
+    }
+
+    .ch-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .chart-wrap {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+
+    .chart-wrap canvas {
+      display: block;
+      width: 100% !important;
+      height: 300px !important;
+    }
+
+    .stats-wrap {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .stats-hdr {
+      padding: 8px 14px;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .stats-hdr span {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      letter-spacing: 2px;
+    }
+
+    table.stats-tbl {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    table.stats-tbl th {
+      background: #f7fafc;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-2);
+      letter-spacing: 1px;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    table.stats-tbl td {
+      font-size: 11px;
+      color: var(--text-1);
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    table.stats-tbl tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.stats-tbl tr:hover td {
+      background: #f7fafc;
+    }
+
+    .tbl-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .badge-ok {
+      background: #e8f5ee;
+      color: var(--ok);
+    }
+
+    .badge-alarm {
+      background: #fdecea;
+      color: var(--alarm);
+    }
+
+    #page-alarm {
+      display: none;
+      width: 100%;
+    }
+
+    .query-bar {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .query-bar select,
+    .query-bar input[type=date] {
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--text-1);
+      background: #fff;
+      cursor: pointer;
+    }
+
+    .query-bar select:focus,
+    .query-bar input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .qbtn {
+      padding: 5px 14px;
+      border: none;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background .15s;
+    }
+
+    .qbtn-search {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .qbtn-search:hover {
+      background: #1550a0;
+    }
+
+    .qbtn-reset {
+      background: #f0f4f8;
+      color: var(--text-2);
+      border: 1px solid var(--border);
+    }
+
+    .qbtn-reset:hover {
+      background: #e0e8f0;
+    }
+
+    .alarm-summary {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+
+    .sum-card {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+    }
+
+    .sum-card .sum-name {
+      font-size: 10px;
+      color: var(--text-2);
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .sum-card .sum-total {
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--alarm);
+    }
+
+    .sum-card .sum-detail {
+      font-size: 10px;
+      color: var(--text-3);
+      margin-top: 2px;
+    }
+
+    .alarm-tbl-wrap {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .alarm-tbl-hdr {
+      padding: 8px 14px;
+      background: var(--alarm);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .alarm-tbl-hdr span {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      letter-spacing: 2px;
+    }
+
+    .alarm-tbl-hdr .total-badge {
+      font-size: 10px;
+      background: #ffffff33;
+      padding: 2px 8px;
+      border-radius: 10px;
+      color: #fff;
+    }
+
+    table.alarm-tbl {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    table.alarm-tbl th {
+      background: #fdf0f0;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--alarm);
+      letter-spacing: 1px;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    table.alarm-tbl td {
+      font-size: 11px;
+      color: var(--text-1);
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    table.alarm-tbl tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.alarm-tbl tr:hover td {
+      background: #fff8f8;
+    }
+
+    .atype-high {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 700;
+      background: #fdecea;
+      color: var(--alarm);
+    }
+
+    .atype-low {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 700;
+      background: #e8f0fd;
+      color: var(--accent);
+    }
+
+    .no-data {
+      text-align: center;
+      padding: 30px;
+      color: var(--text-3);
+      font-size: 12px;
+    }
+
+    #page-report {
+      display: none;
+      width: 100%;
+    }
+
+    .report-center {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding-top: 40px;
+    }
+
+    .report-card {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 32px 36px;
+      width: 460px;
+      box-shadow: 0 2px 12px #00000012;
+    }
+
+    .report-card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 2px;
+      margin-bottom: 24px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .report-card-title::before {
+      content: '';
+      display: inline-block;
+      width: 4px;
+      height: 18px;
+      background: var(--accent);
+      border-radius: 2px;
+    }
+
+    .report-field {
+      margin-bottom: 20px;
+    }
+
+    .report-field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-2);
+      letter-spacing: 1px;
+      margin-bottom: 8px;
+    }
+
+    .report-field select,
+    .report-field input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text-1);
+      background: #fff;
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%236a8aaa' d='M6 8L0 0h12z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+    }
+
+    .report-field select:focus,
+    .report-field input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px #1a5fa820;
+    }
+
+    .report-field input[type=date],
+    .report-field input[type=month] {
+      background-image: none;
+    }
+
+    .report-week-row {
+      display: flex;
+      gap: 10px;
+    }
+
+    .report-week-row select {
+      flex: 1;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text-1);
+      background: #fff;
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%236a8aaa' d='M6 8L0 0h12z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+    }
+
+    .report-time-hint {
+      font-size: 10px;
+      color: var(--text-3);
+      margin-top: 6px;
+    }
+
+    .report-btns {
+      display: flex;
+      gap: 10px;
+      margin-top: 28px;
+    }
+
+    .btn-cancel {
+      flex: 1;
+      padding: 11px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-2);
+      cursor: pointer;
+      transition: all .15s;
+    }
+
+    .btn-cancel:hover {
+      background: #f0f4f8;
+      border-color: var(--text-3);
+    }
+
+    .btn-download {
+      flex: 2;
+      padding: 11px;
+      border: none;
+      border-radius: 6px;
+      background: var(--ok);
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+      cursor: pointer;
+      transition: background .15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn-download:hover {
+      background: #156a3e;
+    }
+
+    .btn-download svg {
+      width: 16px;
+      height: 16px;
+      fill: #fff;
+    }
+
+    .report-info {
+      background: #f0f6ff;
+      border: 1px solid #c8dff8;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin-bottom: 20px;
+    }
+
+    .report-info p {
+      font-size: 11px;
+      color: #1a5fa8;
+      line-height: 1.8;
+    }
+
+    .report-info strong {
+      font-weight: 700;
+    }
+
+    .footer {
+      background: var(--bg-1);
+      border-top: 1px solid var(--border);
+      padding: 5px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--text-3);
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="modal-overlay"
+    style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:#00000066;z-index:999;align-items:center;justify-content:center;">
+    <div
+      style="background:#fff;border-radius:10px;padding:24px;width:480px;max-height:80vh;overflow-y:auto;box-shadow:0 4px 20px #00000033;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+        <h3 style="font-size:14px;font-weight:700;color:#1a2a3a;letter-spacing:2px;">警報設定</h3>
+        <button onclick="closeModal()"
+          style="background:none;border:none;font-size:18px;cursor:pointer;color:#6a8aaa;">✕</button>
+      </div>
+      <div id="modal-content"></div>
+      <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end;">
+        <button onclick="closeModal()"
+          style="padding:8px 16px;border:1px solid #dde6ef;border-radius:5px;background:#fff;cursor:pointer;font-size:12px;">取消</button>
+        <button onclick="saveSettings()"
+          style="padding:8px 16px;border:none;border-radius:5px;background:#1a5fa8;color:#fff;cursor:pointer;font-size:12px;font-weight:700;">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dash">
+    <div class="topbar">
+      <div class="logo-wrap">
+        <img class="logo-img" src="https://www.gamemeat.com.tw/images/gamemeat_color.svg" alt="Logo"
+          onerror="this.style.display='none';document.getElementById('logo-fallback').style.display='flex'">
+        <div id="logo-fallback"
+          style="display:none;width:44px;height:44px;border-radius:6px;background:#ffffff33;align-items:center;justify-content:center;font-size:9px;color:#fff;font-weight:700;text-align:center;">
+          金煜<br>肉品</div>
+        <div>
+          <div class="co-name">北深廠溫度警報監控系統</div>
+          <div class="co-sub">GAMEMEAT · TEMPERATURE MONITORING SYSTEM</div>
+        </div>
+      </div>
+      <div class="sys-label">
+        <div class="sys-title" id="page-title">即時溫度監控</div>
+        <div class="sys-sub" id="page-sub">REAL-TIME TEMPERATURE DASHBOARD</div>
+      </div>
+      <div class="clock-box">
+        <div class="clock" id="clk">--:--:--</div>
+        <div class="dateline" id="dte">----/--/--</div>
+      </div>
+    </div>
+
+    <div id="audio-unlock-banner" style="display:none;background:#ffecd6;color:#e67e22;padding:8px 16px;font-size:12px;font-weight:700;text-align:center;border-bottom:1px solid #ffd8b0;cursor:pointer;" onclick="unlockAudio()">
+      ⚠️ 瀏覽器目前阻擋了警報音效，請點擊此處解鎖播放！
+    </div>
+
+    <div class="statusbar">
+      <div class="si">
+        <div class="sdot d-ok"></div><span class="slabel">正常</span><span class="sval" id="cnt-ok">--</span>
+      </div>
+      <div class="si">
+        <div class="sdot d-alarm"></div><span class="slabel">警報</span><span class="sval" id="cnt-alarm">--</span>
+      </div>
+      <div class="si">
+        <div class="sdot d-off"></div><span class="slabel">離線</span><span class="sval" id="cnt-off">--</span>
+      </div>
+      <span class="sep">|</span>
+      <div class="si"><span class="slabel">監控點：</span><span class="sval" id="cnt-total">-- / 12</span></div>
+      <div class="si"><span class="slabel">更新頻率：</span><span class="sval">每5秒</span></div>
+      <button id="btn-silence" onclick="silenceAlarm()"
+        style="display:none;padding:4px 12px;border:1px solid var(--alarm);border-radius:4px;background:#fff0f0;color:var(--alarm);font-size:11px;font-weight:700;cursor:pointer;animation:blink 1s step-start infinite;">🔔
+        關閉警報聲</button>
+      <div class="online-group">
+        <div class="online" id="status-m1">
+          <div class="pdot"></div>MB1 ONLINE
+        </div>
+        <div class="online" id="status-m2">
+          <div class="pdot"></div>MB2 ONLINE
+        </div>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="sidebar">
+        <div class="menu-btn active" id="btn-dashboard">即時監控</div>
+        <div class="menu-btn" id="btn-chart">總圖表</div>
+        <div class="menu-btn" id="btn-alarm">警報查詢</div>
+        <div class="menu-btn" id="btn-report">報表下載</div>
+        <div class="menu-btn" id="btn-settings">系統設定</div>
+        <div class="sidebar-bottom">
+          <div class="sidebar-logo-box">
+            <img src="/static/logo.png" alt="LOGO"
+              onerror="this.style.display='none';this.nextElementSibling.style.display='block'">
+            <div class="sidebar-logo-fallback" style="display:none;">冷鏈科技<br>郵利公司</div>
+          </div>
+          <div class="sidebar-line-box">
+            <div class="line-label">LINE 官方帳號</div>
+            <div class="line-id">@725sylek</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="main">
+
+        <div id="page-dashboard">
+          <div class="zone">
+            <div class="zone-hdr">
+              <div class="zbar"></div>
+              <div class="ztitle">倉儲作業區</div>
+              <div class="zline"></div>
+              <div class="zcount">DAM-4502-1 · 6 監控點</div>
+            </div>
+            <div class="sgrid" id="z1"></div>
+          </div>
+          <div class="zone">
+            <div class="zone-hdr">
+              <div class="zbar"></div>
+              <div class="ztitle">處理設備區</div>
+              <div class="zline"></div>
+              <div class="zcount">DAM-4502-2 · 6 監控點</div>
+            </div>
+            <div class="sgrid" id="z2"></div>
+          </div>
+        </div>
+
+        <div id="page-chart">
+          <div class="chart-toolbar">
+            <div class="tb-row">
+              <span class="tb-label">時間範圍</span>
+              <div class="range-btns">
+                <button class="rbtn active" data-range="60">1小時</button>
+                <button class="rbtn" data-range="360">6小時</button>
+                <button class="rbtn" data-range="1440">24小時</button>
+                <button class="rbtn" id="btn-custom-range">選取區間</button>
+              </div>
+              <div id="custom-range-picker" style="display:none; align-items:center; gap:8px; margin-left:12px;">
+                <input type="datetime-local" id="chart-date-from"
+                  style="padding:4px 8px; border:1px solid var(--border); border-radius:4px; font-size:11px; cursor:pointer;">
+                <span style="font-size:11px; color:var(--text-3);">～</span>
+                <input type="datetime-local" id="chart-date-to"
+                  style="padding:4px 8px; border:1px solid var(--border); border-radius:4px; font-size:11px; cursor:pointer;">
+                <button class="qbtn qbtn-search" id="btn-chart-search">查詢</button>
+              </div>
+            </div>
+            <div class="tb-row"><span class="tb-label">顯示頻道</span></div>
+            <div class="ch-filters" id="ch-filters"></div>
+          </div>
+          <div class="chart-wrap"><canvas id="tempChart"></canvas></div>
+          <div class="stats-wrap" id="stats-wrap" style="display:none;">
+            <div class="stats-hdr"><span>統計數據</span></div>
+            <table class="stats-tbl">
+              <thead>
+                <tr>
+                  <th>頻道</th>
+                  <th>線條</th>
+                  <th>最大值</th>
+                  <th>最大值時間</th>
+                  <th>最小值</th>
+                  <th>最小值時間</th>
+                  <th>平均值</th>
+                  <th>筆數</th>
+                  <th>狀態</th>
+                </tr>
+              </thead>
+              <tbody id="stats-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="page-alarm">
+          <div class="query-bar">
+            <span class="tb-label">通道</span>
+            <select id="alarm-ch-filter">
+              <option value="all">全部通道</option>
+              <option value="ch01">CH01 成品庫</option>
+              <option value="ch02">CH02 急速庫16HP</option>
+              <option value="ch03">CH03 冷藏庫(小)</option>
+              <option value="ch04">CH04 冷藏庫(大)</option>
+              <option value="ch05">CH05 原料庫</option>
+              <option value="ch06">CH06 急速庫10HP</option>
+              <option value="ch07">CH07 處理廠</option>
+              <option value="ch08">CH08 儲冰桶</option>
+              <option value="ch09">CH09 熱水桶</option>
+              <option value="ch10">CH10 機房</option>
+              <option value="ch11">CH11 電器室</option>
+              <option value="ch12">CH12 電腦室</option>
+            </select>
+            <span class="tb-label">日期範圍</span>
+            <input type="date" id="alarm-date-from">
+            <span style="font-size:11px;color:var(--text-3);">～</span>
+            <input type="date" id="alarm-date-to">
+            <button class="qbtn qbtn-search" onclick="loadAlarmHistory()">查詢</button>
+            <button class="qbtn qbtn-reset" onclick="resetAlarmQuery()">重置</button>
+            <span style="margin-left:auto;font-size:10px;color:var(--text-3);">最多顯示 200 筆</span>
+          </div>
+          <div class="alarm-summary" id="alarm-summary"></div>
+          <div class="alarm-tbl-wrap">
+            <div class="alarm-tbl-hdr">
+              <span>警報記錄</span>
+              <span class="total-badge" id="alarm-total-badge">共 0 筆</span>
+            </div>
+            <table class="alarm-tbl">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>觸發時間</th>
+                  <th>通道</th>
+                  <th>監控點名稱</th>
+                  <th>溫度值</th>
+                  <th>警報類型</th>
+                  <th>上限設定</th>
+                  <th>下限設定</th>
+                </tr>
+              </thead>
+              <tbody id="alarm-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 報表下載頁 -->
+        <div id="page-report">
+          <div class="report-center">
+            <div class="report-card">
+              <div class="report-card-title">報表下載</div>
+              <div class="report-info">
+                <p><strong>📋 HACCP / ISO 22000</strong> 冷鏈溫度監控報表</p>
+                <p>依稽核標準生成 Excel 格式，包含溫度記錄、統計摘要及異常紀錄。</p>
+              </div>
+
+              <!-- 報表種類 -->
+              <div class="report-field">
+                <label>報表種類</label>
+                <select id="report-type" onchange="updateReportTimeField()">
+                  <option value="month">月報表</option>
+                  <option value="range">區間報表</option>
+                </select>
+              </div>
+
+              <!-- 選擇頻道 -->
+              <div class="report-field">
+                <label>選擇的頻道</label>
+                <select id="report-channel">
+                  <option value="ch01">CH01 成品庫</option>
+                  <option value="ch02">CH02 急速庫16HP</option>
+                  <option value="ch03">CH03 冷藏庫(小)</option>
+                  <option value="ch04">CH04 冷藏庫(大)</option>
+                  <option value="ch05">CH05 原料庫</option>
+                  <option value="ch06">CH06 急速庫10HP</option>
+                  <option value="ch07">CH07 處理廠</option>
+                  <option value="ch08">CH08 儲冰桶</option>
+                  <option value="ch09">CH09 熱水桶</option>
+                  <option value="ch10">CH10 機房</option>
+                  <option value="ch11">CH11 電器室</option>
+                  <option value="ch12">CH12 電腦室</option>
+                </select>
+              </div>
+
+              <!-- 選擇時間（動態切換）-->
+              <div class="report-field">
+                <label id="report-time-label">選擇年月</label>
+                <!-- 月報表 -->
+                <input type="month" id="report-time-month">
+                <!-- 區間報表 -->
+                <div id="report-time-range" class="report-week-row" style="display:none;">
+                  <input type="date" id="report-date-from">
+                  <span style="display:flex;align-items:center;color:var(--text-3);font-size:11px;">～</span>
+                  <input type="date" id="report-date-to">
+                </div>
+              </div>
+
+              <div class="report-btns">
+                <button class="btn-cancel" onclick="showPage('dashboard')">取消</button>
+                <button class="btn-download" onclick="downloadReport()">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                  </svg>
+                  下載 Excel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>HACCP / ISO 22000 冷鏈溫度監控 · 添利機械工業股份有限公司</span>
+    </div>
+  </div>
+
+  <script>
+    const CH_COLORS = [
+      '#1a5fa8', '#c0392b', '#1a7a4a', '#e67e22',
+      '#8e44ad', '#16a085', '#2980b9', '#d35400',
+      '#27ae60', '#e74c3c', '#7f8c8d', '#2c3e50'
+    ];
+    const ZONE1_CHS = ['ch01', 'ch02', 'ch03', 'ch04', 'ch05', 'ch06'];
+    const ZONE2_CHS = ['ch07', 'ch08', 'ch09', 'ch10', 'ch11', 'ch12'];
+    const ALL_CHS = [...ZONE1_CHS, ...ZONE2_CHS];
+
+    let alarmSettings = {};
+    let chartInstance = null;
+    let currentRange = 60;
+    let currentChannels = [];
+    let realtimeTimer = null;
+    let checkedChannels = new Set();
+    let filtersBuilt = false;
+    let previousDelayingChannels = [];
+
+    function showPage(page) {
+      ['dashboard', 'chart', 'alarm', 'report'].forEach(p =>
+        document.getElementById('page-' + p).style.display = page === p ? 'block' : 'none'
+      );
+      ['btn-dashboard', 'btn-chart', 'btn-alarm', 'btn-report'].forEach(id =>
+        document.getElementById(id).classList.toggle('active', id === 'btn-' + page)
+      );
+      const T = {
+        dashboard: ['即時溫度監控', 'REAL-TIME TEMPERATURE DASHBOARD'],
+        chart: ['總圖表', 'TEMPERATURE TREND CHART'],
+        alarm: ['警報查詢', 'ALARM HISTORY QUERY'],
+        report: ['報表下載', 'REPORT DOWNLOAD']
+      };
+      document.getElementById('page-title').textContent = T[page][0];
+      document.getElementById('page-sub').textContent = T[page][1];
+      if (page === 'chart') {
+        if (!filtersBuilt) buildChannelFilters();
+        setTimeout(loadChartData, 80);
+        if (currentRange !== 'custom') startRealtimeChart();
+      } else if (page === 'alarm') {
+        loadAlarmHistory();
+        stopRealtimeChart();
+      } else if (page === 'report') {
+        initReportPage();
+        stopRealtimeChart();
+      } else {
+        stopRealtimeChart();
+      }
+    }
+
+    function startRealtimeChart() {
+      stopRealtimeChart();
+      realtimeTimer = setInterval(loadChartData, 5000);
+    }
+    function stopRealtimeChart() {
+      if (realtimeTimer) { clearInterval(realtimeTimer); realtimeTimer = null; }
+    }
+
+    // ── 報表下載 ──
+    function initReportPage() {
+      const now = new Date();
+      const yr = now.getFullYear();
+      const p = n => String(n).padStart(2, '0');
+
+      // 預設本月
+      document.getElementById('report-time-month').value =
+        `${yr}-${p(now.getMonth() + 1)}`;
+
+      // 預設當天
+      const todayStr = `${yr}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+      document.getElementById('report-date-from').value = todayStr;
+      document.getElementById('report-date-to').value = todayStr;
+
+      updateReportTimeField();
+    }
+
+    function updateReportTimeField() {
+      const type = document.getElementById('report-type').value;
+      document.getElementById('report-time-month').style.display = 'none';
+      document.getElementById('report-time-range').style.display = 'none';
+
+      const lbl = document.getElementById('report-time-label');
+
+      if (type === 'month') {
+        document.getElementById('report-time-month').style.display = 'block';
+        lbl.textContent = '選擇年月';
+      } else if (type === 'range') {
+        document.getElementById('report-time-range').style.display = 'flex';
+        lbl.textContent = '選擇區間 (最大60天)';
+      }
+    }
+
+    function downloadReport() {
+      const type = document.getElementById('report-type').value;
+      const channel = document.getElementById('report-channel').value;
+
+      if (type === 'month') {
+        const timeParam = document.getElementById('report-time-month').value;
+        if (!timeParam) { alert('請選擇年月！'); return; }
+        window.location.href = `/api/report/download?type=month&channel=${channel}&time=${timeParam}`;
+      } else if (type === 'range') {
+        const from = document.getElementById('report-date-from').value;
+        const to = document.getElementById('report-date-to').value;
+        if (!from || !to) { alert('請選擇起始與結束日期！'); return; }
+
+        const dFrom = new Date(from);
+        const dTo = new Date(to);
+        if (dFrom > dTo) { alert('起始日期不能大於結束日期！'); return; }
+
+        const diffDays = Math.ceil((dTo - dFrom) / (1000 * 60 * 60 * 24));
+        if (diffDays > 60) {
+          alert(`選擇的區間為 ${diffDays} 天，超過最大限制 60 天，請重新選擇！`);
+          return;
+        }
+
+        window.location.href = `/api/report/download?type=range&channel=${channel}&from=${from}&to=${to}`;
+      }
+    }
+
+    // ── 即時監控 ──
+    async function fetchTemperatures() {
+      try { return await (await fetch('/api/temperatures')).json(); } catch (e) { return null; }
+    }
+    async function fetchAlarmSettings() {
+      try { alarmSettings = await (await fetch('/api/alarm_settings')).json(); } catch (e) { }
+    }
+    function isAlarm(v, ch) {
+      const s = alarmSettings[ch]; if (!s) return false;
+      return v > s.hi || v < s.lo;
+    }
+    function card(ch, name, v, online, status) {
+      if (!online) return `<div class="sc offline">
+    <span class="cid">${ch.toUpperCase()}</span>
+    <div class="rname">${name}</div>
+    <div class="card-mid">
+      <div class="tv t-off">--<span class="tu">°C</span></div>
+      <div class="slt lt-off"></div>
+    </div></div>`;
+      const isTriggered = (status === 'TRIGGERED');
+      const isDelaying = (status === 'DELAYING');
+      // 只有 TRIGGERED 才顯示紅色邊框背景；DELAYING 只閃爍
+      return `<div class="sc${isTriggered ? ' alarm' : ''}">
+    <span class="cid">${ch.toUpperCase()}</span>
+    <div class="rname">${name}</div>
+    <div class="card-mid">
+      <div class="tv ${isTriggered ? 't-alarm' : isDelaying ? 't-delay' : 't-ok'} ${isDelaying ? 't-blink' : ''}">${v.toFixed(1)}<span class="tu">°C</span></div>
+      <div class="slt ${isTriggered ? 'lt-alarm' : isDelaying ? 'lt-delay' : 'lt-ok'}"></div>
+    </div></div>`;
+    }
+    async function update() {
+      let data = await fetchTemperatures();
+      if (!data) data = {}; // 如果後端連線失敗，當作沒有資料 (全部離線)
+      let ok = 0, al = 0, off = 0, h1 = '', h2 = '';
+      let shouldSound = false;
+      let currentDelayingChannels = [];
+      const nowTs = new Date().getTime();
+      let m1_online_count = 0;
+      let m2_online_count = 0;
+
+      ALL_CHS.forEach(ch => {
+        const d = data[ch];
+        const name = d?.name || alarmSettings[ch]?.name || ch.toUpperCase();
+
+        let online = false;
+        let v = null;
+        let status = 'NORMAL';
+
+        if (d && d.timestamp) {
+          const dTs = new Date(d.timestamp.replace(' ', 'T') + '+08:00').getTime();
+          // 如果資料更新時間在 30 秒內，才認定為上線 (Modbus 每 5 秒讀一次)
+          if (nowTs - dTs < 30000) {
+            online = true;
+            v = d.value;
+            status = d.status || 'NORMAL';
+            if (ZONE1_CHS.includes(ch)) m1_online_count++;
+            else m2_online_count++;
+          }
+        }
+
+        if (!online) off++;
+        else if (status === 'TRIGGERED') al++;  // 只有正式觸發才算警報
+        else ok++;
+
+        // 僅當狀態為 DELAYING 時發出警報聲（延遲倒數中）
+        // delay=0 的頻道不會產生 DELAYING，正確地不觸發警報聲
+        // 警報開關關閉時後端已回傳 NORMAL，此處直接依 status 判斷聲音
+        if (online && status === 'DELAYING') {
+          shouldSound = true;
+          currentDelayingChannels.push(ch);
+        }
+
+        const c = card(ch, name, v, online, status);
+        if (ZONE1_CHS.includes(ch)) h1 += c; else h2 += c;
+      });
+      document.getElementById('z1').innerHTML = h1;
+      document.getElementById('z2').innerHTML = h2;
+      document.getElementById('cnt-ok').textContent = ok;
+      document.getElementById('cnt-alarm').textContent = al;
+      document.getElementById('cnt-off').textContent = off;
+      document.getElementById('cnt-total').textContent = `${ok + al} / 12`;
+      const lupdEl = document.getElementById('lupd');
+      if (lupdEl) lupdEl.textContent = new Date().toTimeString().slice(0, 8);
+
+      const statusM1 = document.getElementById('status-m1');
+      if (statusM1) {
+        if (m1_online_count === 0) {
+          statusM1.innerHTML = '<div class="pdot" style="background:var(--alarm);animation:none;"></div><span style="color:var(--alarm)">MB1 OFFLINE</span>';
+        } else {
+          statusM1.innerHTML = '<div class="pdot"></div><span style="color:var(--ok)">MB1 ONLINE</span>';
+        }
+      }
+
+      const statusM2 = document.getElementById('status-m2');
+      if (statusM2) {
+        if (m2_online_count === 0) {
+          statusM2.innerHTML = '<div class="pdot" style="background:var(--alarm);animation:none;"></div><span style="color:var(--alarm)">MB2 OFFLINE</span>';
+        } else {
+          statusM2.innerHTML = '<div class="pdot"></div><span style="color:var(--ok)">MB2 ONLINE</span>';
+        }
+      }
+
+      // Check for new delaying channels to break silence
+      const hasNewAlarm = currentDelayingChannels.some(ch => !previousDelayingChannels.includes(ch));
+      if (hasNewAlarm) {
+        alarmSilenced = false;
+      }
+      previousDelayingChannels = currentDelayingChannels;
+
+      const banner = document.getElementById('audio-unlock-banner');
+      if (shouldSound && !alarmSilenced) { 
+        startAlarmSound();
+        if (audioCtx && audioCtx.state === 'suspended' && banner) {
+          banner.style.display = 'block';
+        }
+      } else { 
+        stopAlarmSound();
+        if (banner) banner.style.display = 'none';
+      }
+      
+      document.getElementById('btn-silence').style.display = (shouldSound && !alarmSilenced) ? 'inline-block' : 'none';
+      if (!shouldSound) alarmSilenced = false;
+    }
+
+    function buildChannelFilters() {
+      const container = document.getElementById('ch-filters');
+      container.innerHTML = ''; filtersBuilt = true;
+      ALL_CHS.forEach((ch, idx) => {
+        const color = CH_COLORS[idx % CH_COLORS.length];
+        const name = alarmSettings[ch]?.name || ch.toUpperCase();
+        const label = document.createElement('label');
+        label.className = 'ch-cb-label' + (checkedChannels.has(ch) ? ' checked' : '');
+        label.innerHTML = `<input type="checkbox" value="${ch}" ${checkedChannels.has(ch) ? 'checked' : ''}>
+      <span class="ch-dot" style="background:${color}"></span>${name}`;
+        label.querySelector('input').addEventListener('change', e => {
+          if (e.target.checked) { checkedChannels.add(ch); label.classList.add('checked'); }
+          else { checkedChannels.delete(ch); label.classList.remove('checked'); }
+          currentChannels = [...checkedChannels];
+          if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+          loadChartData();
+        });
+        container.appendChild(label);
+      });
+      currentChannels = [...checkedChannels];
+    }
+
+    function getRangeParams() {
+      const fmt = d => {
+        const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+      };
+      if (currentRange === 'custom') {
+        const from = new Date(document.getElementById('chart-date-from').value);
+        const to = new Date(document.getElementById('chart-date-to').value);
+        return `range=custom&from=${encodeURIComponent(fmt(from))}&to=${encodeURIComponent(fmt(to))}`;
+      } else {
+        const now = new Date(), from = new Date(now - currentRange * 60000);
+        return `range=custom&from=${encodeURIComponent(fmt(from))}&to=${encodeURIComponent(fmt(now))}`;
+      }
+    }
+    function buildChartOptions(xMin, xMax) {
+      return {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } },
+          tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y.toFixed(1)}°C` } }
+        },
+        scales: {
+          x: {
+            type: 'time', min: xMin, max: xMax,
+            time: { tooltipFormat: 'MM/dd HH:mm:ss', displayFormats: { minute: 'HH:mm', hour: 'MM/dd HH:mm', day: 'MM/dd' } },
+            ticks: { font: { size: 10 }, maxTicksLimit: 10 }, grid: { color: '#dde6ef' }
+          },
+          y: { beginAtZero: false, grace: '5%', ticks: { font: { size: 10 }, callback: v => Number(v).toFixed(1) + '°C' }, grid: { color: '#dde6ef' } }
+        }
+      };
+    }
+    async function loadChartData() {
+      const params = getRangeParams();
+      if (!params) return;
+      const res = await fetch(`/api/chart_data?${params}`).then(r => r.json()).catch(() => null);
+      if (!res) return;
+      const { series, stats } = res;
+      let xMin, xMax;
+      if (currentRange === 'custom') {
+        xMin = new Date(document.getElementById('chart-date-from').value);
+        xMax = new Date(document.getElementById('chart-date-to').value);
+      } else {
+        const now = new Date();
+        xMin = new Date(now - currentRange * 60000);
+        xMax = now;
+      }
+      const datasets = currentChannels.map(ch => {
+        const idx = ALL_CHS.indexOf(ch), color = CH_COLORS[idx >= 0 ? idx : 0];
+        const s = series[ch] || { name: alarmSettings[ch]?.name || ch, data: [] };
+        return {
+          label: s.name || ch, data: s.data.map(d => ({ x: new Date(d.t.replace(' ', 'T') + '+08:00'), y: d.v })),
+          borderColor: color, backgroundColor: color + '18', borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 4, tension: 0.3, fill: false
+        };
+      });
+      const ctx = document.getElementById('tempChart').getContext('2d');
+      if (!chartInstance) { chartInstance = new Chart(ctx, { type: 'line', data: { datasets }, options: buildChartOptions(xMin, xMax) }); }
+      else { chartInstance.data.datasets = datasets; chartInstance.options.scales.x.min = xMin; chartInstance.options.scales.x.max = xMax; chartInstance.update('none'); }
+      const sw = document.getElementById('stats-wrap');
+      if (!currentChannels.length) { sw.style.display = 'none'; return; }
+      sw.style.display = 'block';
+      document.getElementById('stats-body').innerHTML = currentChannels.map(ch => {
+        const idx = ALL_CHS.indexOf(ch), color = CH_COLORS[idx >= 0 ? idx : 0];
+        const name = alarmSettings[ch]?.name || ch.toUpperCase(), s = stats[ch];
+        const line = `<span style="display:inline-block;width:28px;height:2px;background:${color};vertical-align:middle;margin-right:4px;"></span>實線`;
+        if (!s) return `<tr><td><span class="tbl-dot" style="background:${color}"></span>${name}</td><td>${line}</td>
+      <td style="color:var(--text-3)">-</td><td style="color:var(--text-3)">-</td>
+      <td style="color:var(--text-3)">-</td><td style="color:var(--text-3)">-</td>
+      <td style="color:var(--text-3)">-</td><td style="color:var(--text-3)">0</td>
+      <td style="color:var(--text-3)">-</td></tr>`;
+        const badge = s.in_alarm ? `<span class="badge badge-alarm">⚠ 有超標</span>` : `<span class="badge badge-ok">✓ 正常</span>`;
+        return `<tr><td><span class="tbl-dot" style="background:${color}"></span>${s.name}</td><td>${line}</td>
+      <td style="font-weight:700;color:var(--alarm)">${s.max}°C</td>
+      <td style="color:var(--text-2);font-size:10px;">${fmtTime(s.max_time)}</td>
+      <td style="font-weight:700;color:var(--accent)">${s.min}°C</td>
+      <td style="color:var(--text-2);font-size:10px;">${fmtTime(s.min_time)}</td>
+      <td>${s.avg}°C</td><td style="color:var(--text-3)">${s.count}</td><td>${badge}</td></tr>`;
+      }).join('');
+    }
+
+    async function loadAlarmHistory() {
+      const ch = document.getElementById('alarm-ch-filter').value;
+      const from = document.getElementById('alarm-date-from').value;
+      const to = document.getElementById('alarm-date-to').value;
+      let url = `/api/alarm_history?limit=200`;
+      if (ch !== 'all') url += `&channel=${ch}`;
+      if (from) url += `&from=${from}`;
+      if (to) url += `&to=${to}`;
+      const res = await fetch(url).then(r => r.json()).catch(() => null);
+      if (!res) return;
+      document.getElementById('alarm-summary').innerHTML = (res.summary?.length && ch !== 'all')
+        ? res.summary.map(s => `<div class="sum-card">
+        <div class="sum-name">${s.name}</div><div class="sum-total">${s.total}</div>
+        <div class="sum-detail">🔴 高溫 ${s.high_cnt} 次 ／ 🔵 低溫 ${s.low_cnt} 次</div>
+      </div>`).join('') : '';
+      document.getElementById('alarm-total-badge').textContent = `共 ${res.total} 筆`;
+      const tbody = document.getElementById('alarm-tbody');
+      if (!res.records.length) { tbody.innerHTML = `<tr><td colspan="8" class="no-data">查無警報記錄</td></tr>`; return; }
+      tbody.innerHTML = res.records.map((r, i) => `
+    <tr>
+      <td style="color:var(--text-3)">${i + 1}</td>
+      <td>${r.triggered_at.slice(0, 16)}</td>
+      <td><span style="font-size:10px;font-weight:700;color:var(--accent)">${r.channel.toUpperCase()}</span></td>
+      <td>${r.name}</td>
+      <td style="font-weight:700;color:${r.alarm_type === 'HIGH' ? 'var(--alarm)' : 'var(--accent)'}">
+        ${r.value.toFixed(1)}°C</td>
+      <td><span class="${r.alarm_type === 'HIGH' ? 'atype-high' : 'atype-low'}">
+        ${r.alarm_type === 'HIGH' ? '🔴 高溫超標' : '🔵 低溫超標'}</span></td>
+      <td style="color:var(--alarm)">${r.hi}°C</td>
+      <td style="color:var(--accent)">${r.lo}°C</td>
+    </tr>`).join('');
+    }
+    function resetAlarmQuery() {
+      document.getElementById('alarm-ch-filter').value = 'all';
+      document.getElementById('alarm-date-from').value = '';
+      document.getElementById('alarm-date-to').value = '';
+      loadAlarmHistory();
+    }
+
+    function fmtTime(ts) { if (!ts) return '--'; return ts.slice(0, 16).replace('T', ' '); }
+    function tick() {
+      const n = new Date();
+      document.getElementById('clk').textContent = n.toTimeString().slice(0, 8);
+      document.getElementById('dte').textContent = n.getFullYear() + '/'
+        + String(n.getMonth() + 1).padStart(2, '0') + '/' + String(n.getDate()).padStart(2, '0');
+    }
+
+    // ── 警報聲音系統 ──
+    let audioCtx = null, alarmOscillator = null, alarmGain = null, alarmSilenced = false, alarmSounding = false;
+    let alarmTimer = null;
+
+    function unlockAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const banner = document.getElementById('audio-unlock-banner');
+      if (banner) banner.style.display = 'none';
+    }
+
+    // 瀏覽器安全限制：必須要有使用者互動才能發出聲音
+    document.addEventListener('click', unlockAudio);
+
+    function getChSoundEnabled(ch) {
+      try { const v = localStorage.getItem('sound_' + ch); return v === null ? true : v === '1'; } catch (e) { return true; }
+    }
+    function setChSoundEnabled(ch, enabled) {
+      try { localStorage.setItem('sound_' + ch, enabled ? '1' : '0'); } catch (e) { }
+    }
+    function _doStartAlarm() {
+      try {
+        // 每次重新建立 oscillator + gain（舊的已被 stop/disconnect）
+        alarmOscillator = audioCtx.createOscillator();
+        alarmGain = audioCtx.createGain();
+        alarmOscillator.type = 'square';
+        alarmOscillator.frequency.value = 880;
+        alarmGain.gain.value = 0.15;
+        alarmOscillator.connect(alarmGain);
+        alarmGain.connect(audioCtx.destination);
+        alarmOscillator.start();
+        alarmSounding = true;
+
+        // 用 setValueAtTime 排定 beep pattern（每 0.3s 開/關，共 9999 次）
+        const t0 = audioCtx.currentTime;
+        for (let i = 0; i < 9999; i++) {
+          alarmGain.gain.setValueAtTime(0.15, t0 + i * 0.6);
+          alarmGain.gain.setValueAtTime(0,    t0 + i * 0.6 + 0.3);
+        }
+      } catch (e) { console.warn('Alarm sound error:', e); }
+    }
+    function startAlarmSound() {
+      if (alarmSounding) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') {
+          // 等瀏覽器解鎖後才真正播放
+          audioCtx.resume().then(() => {
+            if (alarmSounding) return; // 避免重複呼叫
+            _doStartAlarm();
+          }).catch(e => console.warn('AudioContext resume failed:', e));
+        } else {
+          _doStartAlarm();
+        }
+      } catch (e) { console.warn('Alarm sound error:', e); }
+    }
+    function stopAlarmSound() {
+      if (!alarmSounding) return;
+      alarmSounding = false; // 先設 false，避免 resume().then 內重入
+      try {
+        if (alarmTimer) { clearInterval(alarmTimer); alarmTimer = null; }
+        if (alarmOscillator) {
+          try { alarmOscillator.stop(); } catch(e){}
+          alarmOscillator.disconnect(); alarmOscillator = null;
+        }
+        if (alarmGain) { alarmGain.disconnect(); alarmGain = null; }
+      } catch (e) { }
+    }
+    function silenceAlarm() {
+      alarmSilenced = true;
+      stopAlarmSound();
+      document.getElementById('btn-silence').style.display = 'none';
+    }
+
+    function openModal() {
+      document.getElementById('modal-overlay').style.display = 'flex';
+      let html = '';
+      Object.keys(alarmSettings).forEach(ch => {
+        const s = alarmSettings[ch];
+        const alarmOn = s.alarm_enabled !== undefined ? !!s.alarm_enabled : true;
+        html += `<div style="margin-bottom:12px;padding:12px;background:#f7fafc;border-radius:6px;border:1px solid #dde6ef;">
+      <div style="font-size:12px;font-weight:700;color:#1a5fa8;margin-bottom:8px;">${s.name}</div>
+      <div style="display:flex;gap:12px;align-items:flex-end;">
+        <div style="flex:1;"><label style="font-size:10px;color:#6a8aaa;">高溫警報 (°C)</label>
+          <input id="hi_${ch}" type="number" value="${s.hi}" step="0.1"
+            style="width:100%;padding:6px;border:1px solid #dde6ef;border-radius:4px;font-size:13px;margin-top:4px;"></div>
+        <div style="flex:1;"><label style="font-size:10px;color:#6a8aaa;">低溫警報 (°C)</label>
+          <input id="lo_${ch}" type="number" value="${s.lo}" step="0.1"
+            style="width:100%;padding:6px;border:1px solid #dde6ef;border-radius:4px;font-size:13px;margin-top:4px;"></div>
+        <div style="flex:1;"><label style="font-size:10px;color:#6a8aaa;">警報延遲 (分鐘)</label>
+          <input id="delay_${ch}" type="number" value="${s.delay !== undefined ? s.delay : 0}" step="1" min="0"
+            style="width:100%;padding:6px;border:1px solid #dde6ef;border-radius:4px;font-size:13px;margin-top:4px;"></div>
+        <div style="flex:0 0 80px;text-align:center;">
+          <label style="font-size:10px;color:#6a8aaa;display:block;margin-bottom:6px;">警報開關</label>
+          <label style="position:relative;display:inline-block;width:44px;height:24px;cursor:pointer;">
+            <input type="checkbox" id="alarm_enabled_${ch}" ${alarmOn ? 'checked' : ''}
+              style="opacity:0;width:0;height:0;position:absolute;">
+            <span style="position:absolute;top:0;left:0;right:0;bottom:0;background:${alarmOn ? '#1a5fa8' : '#ccc'};border-radius:12px;transition:.3s;"
+              id="slider_${ch}"></span>
+            <span style="position:absolute;top:2px;left:${alarmOn ? '22px' : '2px'};width:20px;height:20px;background:#fff;border-radius:50%;transition:.3s;box-shadow:0 1px 3px #00000033;"
+              id="knob_${ch}"></span>
+          </label>
+        </div>
+      </div></div>`;
+      });
+      document.getElementById('modal-content').innerHTML = html;
+      // bind toggle visual updates
+      Object.keys(alarmSettings).forEach(ch => {
+        const cb = document.getElementById('alarm_enabled_' + ch);
+        if (cb) cb.addEventListener('change', function () {
+          document.getElementById('slider_' + ch).style.background = this.checked ? '#1a5fa8' : '#ccc';
+          document.getElementById('knob_' + ch).style.left = this.checked ? '22px' : '2px';
+        });
+      });
+    }
+    function closeModal() { document.getElementById('modal-overlay').style.display = 'none'; }
+    async function saveSettings() {
+      const updated = {};
+      Object.keys(alarmSettings).forEach(ch => {
+        updated[ch] = {
+          hi:            parseFloat(document.getElementById('hi_' + ch).value),
+          lo:            parseFloat(document.getElementById('lo_' + ch).value),
+          delay:         parseInt(document.getElementById('delay_' + ch).value) || 0,
+          alarm_enabled: document.getElementById('alarm_enabled_' + ch).checked ? 1 : 0
+        };
+      });
+      await fetch('/api/alarm_settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+      await fetchAlarmSettings();
+      closeModal(); update(); alert('設定已儲存！');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('btn-dashboard').addEventListener('click', () => showPage('dashboard'));
+      document.getElementById('btn-chart').addEventListener('click', () => showPage('chart'));
+      document.getElementById('btn-alarm').addEventListener('click', () => showPage('alarm'));
+      document.getElementById('btn-report').addEventListener('click', () => showPage('report'));
+      document.getElementById('btn-settings').addEventListener('click', openModal);
+      document.querySelectorAll('.rbtn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.rbtn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+
+          if (btn.id === 'btn-custom-range') {
+            document.getElementById('custom-range-picker').style.display = 'flex';
+            stopRealtimeChart();
+          } else {
+            document.getElementById('custom-range-picker').style.display = 'none';
+            currentRange = parseInt(btn.dataset.range);
+            if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+            loadChartData();
+            startRealtimeChart();
+          }
+        });
+      });
+
+      document.getElementById('btn-chart-search')?.addEventListener('click', () => {
+        currentRange = 'custom';
+        const from = document.getElementById('chart-date-from').value;
+        const to = document.getElementById('chart-date-to').value;
+        if (!from || !to) { alert('請選擇完整的起始與結束時間！'); return; }
+        if (new Date(from) > new Date(to)) { alert('起始時間不能晚於結束時間！'); return; }
+        if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+        loadChartData();
+      });
+    });
+
+    fetchAlarmSettings().then(() => {
+      update(); tick();
+      setInterval(tick, 1000);
+      setInterval(update, 5000);
+    });
+  </script>
+</body>
+
+</html>
