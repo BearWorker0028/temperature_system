@@ -1,19 +1,63 @@
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, Response, jsonify, render_template, request, send_file, stream_with_context
 import sqlite3
 import io
+import json
 import os
 import re
 import glob
+import time
 from datetime import datetime, timedelta, timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
 app = Flask(__name__)
 
+@app.after_request
+def add_cors_headers(response):
+    response.headers['Access-Control-Allow-Origin'] = os.getenv('CORS_ORIGIN', '*')
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+    response.headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS'
+    return response
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_ROOT = os.getenv('DATA_ROOT', BASE_DIR)
+
 # ── 季度 DB 設定（與 modbus_reader.py 一致）──────────────────────────────
-DB_DIR   = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+DB_DIR   = os.getenv('DB_DIR', os.path.join(DATA_ROOT, 'data'))
+MAIN_DB_PATH = os.getenv('MAIN_DB_PATH', os.path.join(DATA_ROOT, 'temperature.db'))
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+USE_POSTGRES = bool(DATABASE_URL)
 TZ_TW_APP = timezone(timedelta(hours=8))
 SEASONS_APP = {'Q1':(1,3),'Q2':(4,6),'Q3':(7,9),'Q4':(10,12)}
+
+def get_pg():
+    if not psycopg:
+        raise RuntimeError('psycopg is required when DATABASE_URL is set')
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+def _fmt_ts(value):
+    if isinstance(value, datetime):
+        return value.astimezone(TZ_TW_APP).strftime('%Y-%m-%d %H:%M:%S')
+    return value
+
+def _alarm_settings_map():
+    if USE_POSTGRES:
+        with get_pg() as conn:
+            rows = conn.execute('SELECT * FROM alarm_settings ORDER BY channel').fetchall()
+            return {r['channel']: dict(r) for r in rows}
+
+    aconn = get_db()
+    alarm_map = {r['channel']: dict(r)
+                 for r in aconn.execute('SELECT * FROM alarm_settings ORDER BY channel').fetchall()}
+    aconn.close()
+    return alarm_map
 
 def _get_season(dt: datetime) -> str:
     for code, (s, e) in SEASONS_APP.items():
@@ -38,6 +82,141 @@ def _season_db_conn(dt: datetime = None):
     conn.row_factory = sqlite3.Row
     return conn
 
+def _init_season_db(db_path: str):
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS temperatures (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            channel   TEXT,
+            name      TEXT,
+            value     REAL,
+            status    TEXT DEFAULT 'NORMAL'
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+def _latest_temperatures_payload():
+    if USE_POSTGRES:
+        with get_pg() as conn:
+            rows = conn.execute('''
+                SELECT DISTINCT ON (channel)
+                    channel, name, value, timestamp, status
+                FROM temperatures
+                ORDER BY channel, timestamp DESC, id DESC
+            ''').fetchall()
+        alarm_map = _alarm_settings_map()
+        result = {}
+        for row in rows:
+            ch = row['channel']
+            value = row['value']
+            hi = alarm_map.get(ch, {}).get('hi')
+            lo = alarm_map.get(ch, {}).get('lo')
+            status = row.get('status') or 'NORMAL'
+            result[ch] = {
+                'channel': ch,
+                'name': row['name'],
+                'value': value,
+                'timestamp': _fmt_ts(row['timestamp']),
+                'hi': hi,
+                'lo': lo,
+                'in_alarm': (hi is not None and value > hi) or (lo is not None and value < lo),
+                'status': status
+            }
+        return result
+
+    conn = _season_db_conn()
+    if conn is None:
+        return {}
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT t.channel, t.name, t.value, t.timestamp, t.status
+        FROM temperatures t
+        WHERE t.id IN (
+            SELECT MAX(id) FROM temperatures GROUP BY channel
+        )
+        ORDER BY t.channel
+    ''')
+    rows = cursor.fetchall()
+    conn.close()
+
+    aconn = get_db()
+    alarm_map = {r['channel']: dict(r)
+                 for r in aconn.execute('SELECT * FROM alarm_settings').fetchall()}
+    aconn.close()
+
+    result = {}
+    for row in rows:
+        ch    = row['channel']
+        value = row['value']
+        hi    = alarm_map.get(ch, {}).get('hi')
+        lo    = alarm_map.get(ch, {}).get('lo')
+        status = row['status'] if row['status'] else 'NORMAL'
+        result[ch] = {
+            'channel':   ch,
+            'name':      row['name'],
+            'value':     value,
+            'timestamp': row['timestamp'],
+            'hi':        hi,
+            'lo':        lo,
+            'in_alarm':  (hi is not None and value > hi) or (lo is not None and value < lo),
+            'status':    status
+        }
+    return result
+
+def _save_temperature_payload(payload):
+    readings = payload.get('readings', payload)
+    if isinstance(readings, dict):
+        readings = [
+            {'channel': ch, **info}
+            for ch, info in readings.items()
+            if isinstance(info, dict)
+        ]
+    if not isinstance(readings, list):
+        raise ValueError('readings must be an object or array')
+
+    now = datetime.now(TZ_TW_APP)
+    timestamp = payload.get('timestamp') or now.strftime('%Y-%m-%d %H:%M:%S')
+    if USE_POSTGRES:
+        saved = 0
+        with get_pg() as conn:
+            with conn.cursor() as cursor:
+                for item in readings:
+                    channel = item.get('channel')
+                    name = item.get('name') or channel
+                    value = item.get('value')
+                    if not channel or value is None:
+                        continue
+                    cursor.execute('''
+                        INSERT INTO temperatures (timestamp, channel, name, value, status)
+                        VALUES (%s, %s, %s, %s, %s)
+                    ''', (timestamp, channel, name, float(value), item.get('status', 'NORMAL')))
+                    saved += 1
+        return saved, timestamp
+
+    db_path = _season_db_path(now)
+    _init_season_db(db_path)
+
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    saved = 0
+    for item in readings:
+        channel = item.get('channel')
+        name = item.get('name') or channel
+        value = item.get('value')
+        if not channel or value is None:
+            continue
+        cursor.execute('''
+            INSERT INTO temperatures (timestamp, channel, name, value, status)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (timestamp, channel, name, float(value), item.get('status', 'NORMAL')))
+        saved += 1
+    conn.commit()
+    conn.close()
+    return saved, timestamp
+
 def _query_temp_range(date_from_str: str, date_to_str: str,
                       channel: str = None, sql_suffix: str = '',
                       suffix_params: list = None):
@@ -45,6 +224,17 @@ def _query_temp_range(date_from_str: str, date_to_str: str,
     跨季溫度查詢：自動合併時間範圍內所有季度 DB。
     回傳 list[dict]，依 timestamp 升序排序。
     """
+    if USE_POSTGRES:
+        q = 'SELECT id, timestamp, channel, name, value, status FROM temperatures WHERE timestamp BETWEEN %s AND %s'
+        params = [date_from_str, date_to_str]
+        if channel:
+            q += ' AND channel = %s'
+            params.append(channel)
+        q += ' ORDER BY timestamp'
+        with get_pg() as conn:
+            rows = conn.execute(q, params).fetchall()
+        return [{**dict(r), 'timestamp': _fmt_ts(r['timestamp'])} for r in rows]
+
     from_dt = datetime.strptime(date_from_str, '%Y-%m-%d %H:%M:%S')
     to_dt   = datetime.strptime(date_to_str,   '%Y-%m-%d %H:%M:%S')
 
@@ -78,7 +268,8 @@ def _query_temp_range(date_from_str: str, date_to_str: str,
 
 # ── 警報設定 / 歷史用的主 DB（不分季度）────────────────────────
 def get_db():
-    conn = sqlite3.connect('temperature.db')
+    os.makedirs(os.path.dirname(MAIN_DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(MAIN_DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -101,6 +292,51 @@ DEFAULT_CHANNELS = [
 ]
 
 def init_db():
+    if USE_POSTGRES:
+        with get_pg() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS temperatures (
+                        id BIGSERIAL PRIMARY KEY,
+                        timestamp TIMESTAMPTZ NOT NULL,
+                        channel TEXT NOT NULL,
+                        name TEXT,
+                        value DOUBLE PRECISION NOT NULL,
+                        status TEXT DEFAULT 'NORMAL'
+                    )
+                ''')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_temperatures_channel_time ON temperatures (channel, timestamp DESC)')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_temperatures_time ON temperatures (timestamp DESC)')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS alarm_settings (
+                        channel TEXT PRIMARY KEY,
+                        name TEXT,
+                        hi DOUBLE PRECISION,
+                        lo DOUBLE PRECISION,
+                        delay INTEGER DEFAULT 0,
+                        alarm_enabled INTEGER DEFAULT 1
+                    )
+                ''')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS alarm_history (
+                        id BIGSERIAL PRIMARY KEY,
+                        triggered_at TIMESTAMPTZ NOT NULL,
+                        channel TEXT,
+                        name TEXT,
+                        value DOUBLE PRECISION,
+                        alarm_type TEXT,
+                        hi DOUBLE PRECISION,
+                        lo DOUBLE PRECISION
+                    )
+                ''')
+                for ch, name, hi, lo in DEFAULT_CHANNELS:
+                    cursor.execute('''
+                        INSERT INTO alarm_settings (channel, name, hi, lo)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (channel) DO NOTHING
+                    ''', (ch, name, hi, lo))
+        return
+
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute('''
@@ -108,9 +344,16 @@ def init_db():
             channel TEXT PRIMARY KEY,
             name    TEXT,
             hi      REAL,
-            lo      REAL
+            lo      REAL,
+            delay   INTEGER DEFAULT 0,
+            alarm_enabled INTEGER DEFAULT 1
         )
     ''')
+    cols = {r[1] for r in cursor.execute('PRAGMA table_info(alarm_settings)').fetchall()}
+    if 'delay' not in cols:
+        cursor.execute('ALTER TABLE alarm_settings ADD COLUMN delay INTEGER DEFAULT 0')
+    if 'alarm_enabled' not in cols:
+        cursor.execute('ALTER TABLE alarm_settings ADD COLUMN alarm_enabled INTEGER DEFAULT 1')
     for ch, name, hi, lo in DEFAULT_CHANNELS:
         cursor.execute(
             "INSERT OR IGNORE INTO alarm_settings (channel, name, hi, lo) VALUES (?, ?, ?, ?)",
@@ -140,6 +383,9 @@ def index():
 
 @app.route('/api/temperatures')
 def temperatures():
+    if USE_POSTGRES:
+        return jsonify(_latest_temperatures_payload())
+
     # 查詢當前季度 DB 的最新一筆
     conn = _season_db_conn()
     if conn is None:
@@ -181,8 +427,46 @@ def temperatures():
         }
     return jsonify(result)
 
+@app.route('/api/temperatures', methods=['POST'])
+def add_temperatures():
+    try:
+        saved, timestamp = _save_temperature_payload(request.get_json(force=True) or {})
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'status': 'ok', 'saved': saved, 'timestamp': timestamp})
+
+@app.route('/api/temperature_stream')
+def temperature_stream():
+    @stream_with_context
+    def event_stream():
+        last_payload = None
+        while True:
+            payload = _latest_temperatures_payload()
+            encoded = json.dumps(payload, ensure_ascii=False)
+            if encoded != last_payload:
+                yield f"event: temperatures\ndata: {encoded}\n\n"
+                last_payload = encoded
+            else:
+                yield ": keepalive\n\n"
+            time.sleep(2)
+
+    return Response(event_stream(), mimetype='text/event-stream')
+
 @app.route('/api/alarm_settings', methods=['GET'])
 def get_alarm_settings():
+    if USE_POSTGRES:
+        result = {}
+        for row in _alarm_settings_map().values():
+            result[row['channel']] = {
+                'channel': row['channel'],
+                'name': row['name'],
+                'hi': row['hi'],
+                'lo': row['lo'],
+                'delay': row.get('delay') or 0,
+                'alarm_enabled': row.get('alarm_enabled') if row.get('alarm_enabled') is not None else 1
+            }
+        return jsonify(result)
+
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute('SELECT * FROM alarm_settings ORDER BY channel')
@@ -203,6 +487,18 @@ def get_alarm_settings():
 @app.route('/api/alarm_settings', methods=['POST'])
 def save_alarm_settings():
     data = request.json
+    if USE_POSTGRES:
+        with get_pg() as conn:
+            with conn.cursor() as cursor:
+                for channel, setting in data.items():
+                    cursor.execute('''
+                        UPDATE alarm_settings
+                        SET hi=%s, lo=%s, delay=%s, alarm_enabled=%s
+                        WHERE channel=%s
+                    ''', (setting.get('hi'), setting.get('lo'), setting.get('delay', 0),
+                          int(setting.get('alarm_enabled', 1)), channel))
+        return jsonify({'status': 'ok'})
+
     conn = get_db()
     cursor = conn.cursor()
     for channel, setting in data.items():
@@ -224,6 +520,38 @@ def alarm_history():
     date_from = request.args.get('from', None)
     date_to   = request.args.get('to',   None)
     limit     = int(request.args.get('limit', 200))
+
+    if USE_POSTGRES:
+        conditions, params = [], []
+        if channel != 'all':
+            conditions.append('channel = %s')
+            params.append(channel)
+        if date_from:
+            conditions.append('triggered_at >= %s')
+            params.append(date_from)
+        if date_to:
+            to_str = date_to if len(date_to) > 10 else date_to + ' 23:59:59'
+            conditions.append('triggered_at <= %s')
+            params.append(to_str)
+        where = ('WHERE ' + ' AND '.join(conditions)) if conditions else ''
+        with get_pg() as conn:
+            records = conn.execute(f'''
+                SELECT id, triggered_at, channel, name, value, alarm_type, hi, lo
+                FROM alarm_history {where}
+                ORDER BY triggered_at DESC LIMIT %s
+            ''', params + [limit]).fetchall()
+            summary_rows = conn.execute(f'''
+                SELECT channel, name,
+                       COUNT(*) as total,
+                       SUM(CASE WHEN alarm_type='HIGH' THEN 1 ELSE 0 END) as high_cnt,
+                       SUM(CASE WHEN alarm_type='LOW'  THEN 1 ELSE 0 END) as low_cnt
+                FROM alarm_history {where} GROUP BY channel, name ORDER BY total DESC
+            ''', params).fetchall()
+        return jsonify({
+            'records': [{**dict(r), 'triggered_at': _fmt_ts(r['triggered_at'])} for r in records],
+            'summary': [dict(r) for r in summary_rows],
+            'total': len(records)
+        })
 
     conn = get_db()
     cursor = conn.cursor()
@@ -269,6 +597,16 @@ def alarm_history():
 @app.route('/api/alarm_history', methods=['POST'])
 def add_alarm_history():
     data = request.json
+    if USE_POSTGRES:
+        tw_now = datetime.now(TZ_TW_APP).strftime('%Y-%m-%d %H:%M:%S')
+        with get_pg() as conn:
+            conn.execute('''
+                INSERT INTO alarm_history (triggered_at, channel, name, value, alarm_type, hi, lo)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ''', (tw_now, data['channel'], data['name'], data['value'],
+                  data['alarm_type'], data['hi'], data['lo']))
+        return jsonify({'status': 'ok'})
+
     conn = get_db()
     cursor = conn.cursor()
     tw_now = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
@@ -303,10 +641,7 @@ def chart_data():
     rows = _query_temp_range(from_str, to_str)
 
     # 警報設定從主 DB
-    aconn = get_db()
-    alarm_map = {ar['channel']: dict(ar)
-                 for ar in aconn.execute('SELECT * FROM alarm_settings ORDER BY channel').fetchall()}
-    aconn.close()
+    alarm_map = _alarm_settings_map()
 
     series = {}
     for row in rows:
@@ -351,10 +686,18 @@ def report_download():
     channel     = request.args.get('channel', 'ch01')
 
     # 取得頻道資訊
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute('SELECT name, hi, lo FROM alarm_settings WHERE channel=?', (channel,))
-    ch_info = cursor.fetchone()
+    if USE_POSTGRES:
+        with get_pg() as conn:
+            ch_info = conn.execute(
+                'SELECT name, hi, lo FROM alarm_settings WHERE channel=%s',
+                (channel,)
+            ).fetchone()
+    else:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute('SELECT name, hi, lo FROM alarm_settings WHERE channel=?', (channel,))
+        ch_info = cursor.fetchone()
+        conn.close()
     ch_name = ch_info['name'] if ch_info else channel
     hi      = ch_info['hi']   if ch_info else None
     lo      = ch_info['lo']   if ch_info else None
@@ -527,6 +870,7 @@ def report_download():
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
+init_db()
+
 if __name__ == '__main__':
-    init_db()
     app.run(debug=True, host='0.0.0.0', port=5000)

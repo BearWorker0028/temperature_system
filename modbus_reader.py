@@ -9,6 +9,14 @@ from datetime import datetime, timezone, timedelta
 from pymodbus.client import ModbusTcpClient
 from pymodbus.framer import FramerType
 
+try:
+    import psycopg
+except ImportError:
+    psycopg = None
+
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+USE_POSTGRES = bool(DATABASE_URL)
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(message)s'
@@ -29,7 +37,8 @@ CHANNEL_CONFIG = {
     'ch12': {'reg': 5, 'slave': 2, 'name': '電腦室',      'enabled': True},
 }
 
-API_BASE      = 'http://127.0.0.1:5000'
+API_BASE      = os.getenv('API_BASE', 'http://127.0.0.1:5000').rstrip('/')
+PUBLISH_TO_API = os.getenv('PUBLISH_TO_API', '0').lower() in ('1', 'true', 'yes', 'on')
 ALARM_COOLDOWN = 600  # 秒，同通道同類型間隔 10 分鐘才再次記錄
 
 # Pushover 設定
@@ -295,6 +304,40 @@ def save_to_db(data, fake_now: datetime = None):
     conn.close()
     logging.info(f"已儲存 {len(data)} 筆資料 ({ts}) -> {os.path.basename(db_path)}")
 
+def save_to_postgres(data, timestamp: str):
+    if not psycopg:
+        logging.error("psycopg 未安裝，無法寫入 PostgreSQL")
+        return
+    try:
+        with psycopg.connect(DATABASE_URL) as conn:
+            with conn.cursor() as cursor:
+                for ch, info in data.items():
+                    cursor.execute(
+                        'INSERT INTO temperatures (timestamp, channel, name, value, status) '
+                        'VALUES (%s, %s, %s, %s, %s)',
+                        (timestamp, ch, info['name'], float(info['value']),
+                         info.get('status', 'NORMAL'))
+                    )
+        logging.info(f"已儲存 {len(data)} 筆資料至 Supabase ({timestamp})")
+    except Exception as e:
+        logging.error(f"Supabase 寫入失敗: {e}")
+
+def publish_to_backend(data):
+    if not PUBLISH_TO_API:
+        return
+    try:
+        payload = {
+            'timestamp': tw_now(),
+            'readings': data
+        }
+        resp = requests.post(f'{API_BASE}/api/temperatures', json=payload, timeout=5)
+        if resp.status_code == 200:
+            logging.info(f"Published {len(data)} readings to backend")
+        else:
+            logging.error(f"Publish failed HTTP {resp.status_code}: {resp.text}")
+    except Exception as e:
+        logging.error(f"Publish failed: {e}")
+
 if __name__ == '__main__':
     init_db()
     logging.info("溫度監控啟動 (Pt100 模式 / 台灣時間)")
@@ -306,7 +349,12 @@ if __name__ == '__main__':
             for ch, info in data.items():
                 status = check_and_log_alarm(ch, info['name'], info['value'], alarm_settings)
                 info['status'] = status
-            save_to_db(data)
+            ts = tw_now()
+            if USE_POSTGRES:
+                save_to_postgres(data, ts)
+            else:
+                save_to_db(data)
+            publish_to_backend(data)
         else:
             logging.error("本次讀取無有效資料")
         time.sleep(5)

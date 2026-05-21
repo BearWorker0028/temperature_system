@@ -1,0 +1,6 @@
+Flask>=3.0,<4
+gunicorn>=22.0,<23
+openpyxl>=3.1,<4
+psycopg[binary]>=3.2,<4
+pymodbus>=3.6,<4
+requests>=2.31,<3

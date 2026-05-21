@@ -1313,6 +1313,8 @@
     const ALL_CHS = [...ZONE1_CHS, ...ZONE2_CHS];
 
     let alarmSettings = {};
+    const API_BASE = (window.TEMP_API_BASE || '').replace(/\/$/, '');
+    const apiPath = path => `${API_BASE}${path}`;
     let chartInstance = null;
     let currentRange = 60;
     let currentChannels = [];
@@ -1320,6 +1322,8 @@
     let checkedChannels = new Set();
     let filtersBuilt = false;
     let previousDelayingChannels = [];
+    let temperatureStream = null;
+    let streamConnected = false;
 
     function showPage(page) {
       ['dashboard', 'chart', 'alarm', 'report'].forEach(p =>
@@ -1400,7 +1404,7 @@
       if (type === 'month') {
         const timeParam = document.getElementById('report-time-month').value;
         if (!timeParam) { alert('請選擇年月！'); return; }
-        window.location.href = `/api/report/download?type=month&channel=${channel}&time=${timeParam}`;
+        window.location.href = apiPath(`/api/report/download?type=month&channel=${channel}&time=${timeParam}`);
       } else if (type === 'range') {
         const from = document.getElementById('report-date-from').value;
         const to = document.getElementById('report-date-to').value;
@@ -1416,16 +1420,27 @@
           return;
         }
 
-        window.location.href = `/api/report/download?type=range&channel=${channel}&from=${from}&to=${to}`;
+        window.location.href = apiPath(`/api/report/download?type=range&channel=${channel}&from=${from}&to=${to}`);
       }
     }
 
     // ── 即時監控 ──
     async function fetchTemperatures() {
-      try { return await (await fetch('/api/temperatures')).json(); } catch (e) { return null; }
+      try { return await (await fetch(apiPath('/api/temperatures'))).json(); } catch (e) { return null; }
     }
     async function fetchAlarmSettings() {
-      try { alarmSettings = await (await fetch('/api/alarm_settings')).json(); } catch (e) { }
+      try { alarmSettings = await (await fetch(apiPath('/api/alarm_settings'))).json(); } catch (e) { }
+    }
+    function startTemperatureStream() {
+      if (!window.EventSource || temperatureStream) return;
+      temperatureStream = new EventSource(apiPath('/api/temperature_stream'));
+      temperatureStream.addEventListener('temperatures', event => {
+        streamConnected = true;
+        try { update(JSON.parse(event.data)); } catch (e) { }
+      });
+      temperatureStream.onerror = () => {
+        streamConnected = false;
+      };
     }
     function isAlarm(v, ch) {
       const s = alarmSettings[ch]; if (!s) return false;
@@ -1450,8 +1465,8 @@
       <div class="slt ${isTriggered ? 'lt-alarm' : isDelaying ? 'lt-delay' : 'lt-ok'}"></div>
     </div></div>`;
     }
-    async function update() {
-      let data = await fetchTemperatures();
+    async function update(pushedData) {
+      let data = pushedData || await fetchTemperatures();
       if (!data) data = {}; // 如果後端連線失敗，當作沒有資料 (全部離線)
       let ok = 0, al = 0, off = 0, h1 = '', h2 = '';
       let shouldSound = false;
@@ -1601,7 +1616,7 @@
     async function loadChartData() {
       const params = getRangeParams();
       if (!params) return;
-      const res = await fetch(`/api/chart_data?${params}`).then(r => r.json()).catch(() => null);
+      const res = await fetch(apiPath(`/api/chart_data?${params}`)).then(r => r.json()).catch(() => null);
       if (!res) return;
       const { series, stats } = res;
       let xMin, xMax;
@@ -1654,7 +1669,7 @@
       if (ch !== 'all') url += `&channel=${ch}`;
       if (from) url += `&from=${from}`;
       if (to) url += `&to=${to}`;
-      const res = await fetch(url).then(r => r.json()).catch(() => null);
+      const res = await fetch(apiPath(url)).then(r => r.json()).catch(() => null);
       if (!res) return;
       document.getElementById('alarm-summary').innerHTML = (res.summary?.length && ch !== 'all')
         ? res.summary.map(s => `<div class="sum-card">
@@ -1819,7 +1834,7 @@
           alarm_enabled: document.getElementById('alarm_enabled_' + ch).checked ? 1 : 0
         };
       });
-      await fetch('/api/alarm_settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+      await fetch(apiPath('/api/alarm_settings'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
       await fetchAlarmSettings();
       closeModal(); update(); alert('設定已儲存！');
     }
@@ -1861,8 +1876,9 @@
 
     fetchAlarmSettings().then(() => {
       update(); tick();
+      startTemperatureStream();
       setInterval(tick, 1000);
-      setInterval(update, 5000);
+      setInterval(() => { if (!streamConnected) update(); }, 5000);
     });
   </script>
 </body>
